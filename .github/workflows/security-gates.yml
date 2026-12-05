@@ -1,0 +1,149 @@
+name: security-gates
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-gates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: secrets (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Run Gitleaks
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest version
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
+            detect --source /repo --redact --verbose \
+            --report-format sarif --report-path /repo/gitleaks.sarif
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-results
+          path: gitleaks.sarif
+          if-no-files-found: warn
+
+  sca:
+    name: sca (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit --version
+      - name: Audit dependencies (JSON report)
+        run: pip-audit -r requirements.txt -f json -o pip-audit.json
+      - name: Upload pip-audit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pip-audit-results
+          path: pip-audit.json
+          if-no-files-found: warn
+
+  sast:
+    name: sast (Semgrep CLI)
+    runs-on: ubuntu-latest
+    container:
+      image: semgrep/semgrep
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Semgrep (fails on any finding)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          semgrep --version
+          semgrep scan \
+            --config p/python \
+            --config p/owasp-top-ten \
+            --sarif --output semgrep.sarif \
+            --error
+      - name: Upload Semgrep report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-results
+          path: semgrep.sarif
+          if-no-files-found: warn
+
+  dast:
+    name: dast (ZAP baseline, localhost only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Install app dependencies
+        run: pip install -r requirements.txt
+      - name: Start test app on the runner
+        run: |
+          nohup python app.py > app.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -fs http://127.0.0.1:5000/ > /dev/null; then
+              echo "App is up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "App did not start"; cat app.log; exit 1
+      - name: ZAP baseline scan (target is 127.0.0.1 only)
+        run: |
+          mkdir -p zap-out && chmod 777 zap-out
+          set +e
+          docker run --rm --network host \
+            -v "$PWD/zap-out:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:5000 \
+            -r zap.html -J zap.json -m 3
+          rc=$?
+          echo "zap-baseline exit code: $rc"
+          if [ "$rc" -eq 1 ] || [ "$rc" -ge 3 ]; then exit 1; fi
+          exit 0
+      - name: Cleanup - stop test app
+        if: always()
+        run: |
+          pkill -f "python app.py" || true
+          rm -f VulnPlayground.db
+      - name: Upload ZAP reports and app log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zap-results
+          path: |
+            zap-out/*
+            app.log
+          if-no-files-found: warn
+
+  gate:
+    name: security gate
+    needs: [secrets, sca, sast, dast]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate job results
+        run: |
+          echo "secrets: ${{ needs.secrets.result }}"
+          echo "sca:     ${{ needs.sca.result }}"
+          echo "sast:    ${{ needs.sast.result }}"
+          echo "dast:    ${{ needs.dast.result }}"
+          for r in "${{ needs.secrets.result }}" "${{ needs.sca.result }}" \
+                   "${{ needs.sast.result }}" "${{ needs.dast.result }}"; do
+            if [ "$r" != "success" ]; then
+              echo "GATE FAILED: a security job did not succeed (fail closed)"
+              exit 1
+            fi
+          done
+          echo "GATE PASSED"
