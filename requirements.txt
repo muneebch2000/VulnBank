@@ -1,13 +1,6 @@
-# VulnPlayground Dependencies
-# A06 - Vulnerable & Outdated Components
-# These are intentionally older versions to demonstrate the risk
-
 # VulnBank Dependencies (remediated: versions bumped to clear pip-audit findings)
 flask==3.1.3
 werkzeug==3.1.9
 jinja2==3.1.6
 requests==2.33.0
 urllib3==2.8.0
-
-# To see current vulnerabilities, run:
-#   pip install safety && safety check
