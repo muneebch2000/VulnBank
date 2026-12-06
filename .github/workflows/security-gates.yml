@@ -71,6 +71,10 @@ jobs:
             --config p/owasp-top-ten \
             --emacs --sarif-output=semgrep.sarif \
             --error
+      - name: List findings (compact)
+        if: always()
+        run: |
+          python3 -c "import json;[print(r['ruleId'].split('.')[-1],'|',r['level'],'|',r['locations'][0]['physicalLocation']['artifactLocation']['uri']+':'+str(r['locations'][0]['physicalLocation']['region']['startLine'])) for r in json.load(open('semgrep.sarif'))['runs'][0]['results']]" | sort
       - name: Upload Semgrep report
         if: always()
         uses: actions/upload-artifact@v4
