@@ -421,9 +421,9 @@ def login():
         ).fetchone()[0]
 
         # A03 — Vulnerable raw string interpolation
-        query = f"SELECT * FROM users WHERE username='{username}' AND password='{pw_hash}'"
+        query = "SELECT * FROM users WHERE username=? AND password=?"
         try:
-            user = conn.execute(query).fetchone()
+            user = conn.execute(query, (username, pw_hash)).fetchone()
         except Exception as e:
             return (
                 f"<pre style='background:#111;color:#f00;padding:20px'>"
@@ -480,9 +480,9 @@ def register():
 def search():
     q = request.args.get("q", "")
     conn = get_db()
-    sql = f"SELECT id, username, email FROM users WHERE username LIKE '%{q}%'"
+    sql = "SELECT id, username, email FROM users WHERE username LIKE ?"
     try:
-        results = conn.execute(sql).fetchall()
+        results = conn.execute(sql, (f"%{q}%",)).fetchall()
     except Exception as e:
         return (
             f"<pre style='background:#111;color:#f00;padding:20px'>"
@@ -613,6 +613,9 @@ def transfer():
     if request.method == "POST":
         to_id  = int(request.form["to_user"])
         amount = float(request.form["amount"])
+        import math
+        if math.isnan(amount) or math.isinf(amount):
+            return "Invalid amount.", 400
         note   = request.form.get("note", "")
 
         sender = conn.execute(
@@ -717,9 +720,11 @@ def ping():
     host = ""
     if request.method == "POST":
         host = request.form.get("host", "")
+        if not host or host.startswith("-") or not host.isascii() or not host.replace(".", "").replace("-", "").isalnum():
+            return render_template("ping.html", output="Invalid host.", host="")
         try:
             output = subprocess.check_output(
-                f"ping -c 2 {host}", shell=True,
+                ["ping", "-c", "2", host], shell=False,
                 stderr=subprocess.STDOUT, timeout=10
             ).decode()
         except subprocess.TimeoutExpired:
@@ -763,4 +768,5 @@ if __name__ == "__main__":
     print("  Creds: admin/admin123  alice/password  bob/bob123")
     print("  FOR LOCAL EDUCATIONAL USE ONLY")
     print("=" * 58 + "\n")
-    app.run(debug=True, host="127.0.0.1", port=5000)
+    import os
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", host="127.0.0.1", port=5000)
