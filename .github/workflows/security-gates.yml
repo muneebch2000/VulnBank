@@ -69,7 +69,7 @@ jobs:
           semgrep scan \
             --config p/python \
             --config p/owasp-top-ten \
-            --text --sarif-output=semgrep.sarif \
+            --emacs --sarif-output=semgrep.sarif \
             --error
       - name: Upload Semgrep report
         if: always()
