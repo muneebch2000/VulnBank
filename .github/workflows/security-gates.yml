@@ -74,7 +74,18 @@ jobs:
       - name: List findings (compact)
         if: always()
         run: |
-          python3 -c "import json;[print(r['ruleId'].split('.')[-1],'|',r.get('level','-'),'|',r['locations'][0]['physicalLocation']['artifactLocation']['uri']+':'+str(r['locations'][0]['physicalLocation']['region']['startLine'])) for r in json.load(open('semgrep.sarif'))['runs'][0]['results']]" | sort
+          python3 - <<'PY'
+          import json
+          d = json.load(open('semgrep.sarif'))
+          rows = []
+          for r in d['runs'][0].get('results', []):
+              loc = (r.get('locations') or [{}])[0].get('physicalLocation', {})
+              uri = loc.get('artifactLocation', {}).get('uri', '?')
+              line = loc.get('region', {}).get('startLine', '?')
+              rows.append(str(r.get('ruleId', '?')).split('.')[-1] + ' | ' + str(r.get('level', '-')) + ' | ' + str(uri) + ':' + str(line))
+          print(len(rows), 'findings')
+          print('\n'.join(sorted(rows)))
+          PY
       - name: Upload Semgrep report
         if: always()
         uses: actions/upload-artifact@v4
